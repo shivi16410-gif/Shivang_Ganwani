@@ -75,10 +75,11 @@ main, footer { position: relative; z-index: 1; }
 }
 .title {
   position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  transition: left 1.1s cubic-bezier(.7,0,.2,1), top 1.1s cubic-bezier(.7,0,.2,1), transform 1.1s cubic-bezier(.7,0,.2,1);
+  transition: left 1.1s cubic-bezier(.7,0,.2,1), top 1.1s cubic-bezier(.7,0,.2,1), transform 1.1s cubic-bezier(.7,0,.2,1), opacity 1.6s ease;
   max-width: 100%;
 }
 .title.docked { left: var(--gl); top: 74%; transform: translate(0, -50%); }
+.title.hide { opacity: 0; }
 .title h1 {
   margin: 0; display: flex; perspective: 900px; perspective: 1000px; font-family: var(--display); font-stretch: 112%; font-weight: 850;
   font-size: clamp(2.6rem, 12.5vw, 11rem); line-height: .92; letter-spacing: -.035em; text-transform: uppercase;
@@ -318,12 +319,13 @@ footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wr
 </nav>
 
 <header class="hero" id="top">
-  <div class="title" id="title">
+  <div class="title docked hide" id="title">
     <h1 id="word" aria-label="Portfolio"></h1>
     <div class="sub" id="sub">
       <span>CS &amp; AI Student</span>
     </div>
   </div>
+
 </header>
 
 <main>
@@ -519,7 +521,8 @@ let shaking = false;
 const ctx = cv.getContext("2d");
 let W = 0, H = 0, DPR = 1;
 /* st: 0 home particle not shown yet, 1 waiting inside the letters, 2 flying to the portrait, 3 holding the portrait, 4 ambient dust */
-let N = 0, px, py, vx, vy, tx, ty, sx, sy, qx, qy, dl, du, hasHome, st, kk, bucket, seed, ox, oy, ovx, ovy, dX, dY, dZ, sd, ee;
+let N = 0, px, py, vx, vy, tx, ty, sx, sy, qx, qy, dl, du, hasHome, st, kk, bucket, seed, ox, oy, ovx, ovy, dX, dY, dZ, sd, ee, wa, wr, wz, lx, ly, wg;   // wa/wr/wz: star angle, radius, depth (warp intro)
+let warpOn = false, warpStart = 0, warpTravel = 0;
 let fade = 0, fadeT = 0;      // ambient dust opacity
 let dustA = 0, dustStart = -1;   // opacity of the dust that later gathers into the portrait
 let flyStart = -1;            // performance.now() when particles leave the letters
@@ -682,10 +685,12 @@ function resize() {
     px = F(N); py = F(N); vx = F(N); vy = F(N); tx = F(N); ty = F(N); sx = F(N); sy = F(N); qx = F(N); qy = F(N);
     dl = F(N); du = F(N); kk = F(N); seed = F(N);
     ox = F(N); oy = F(N); ovx = F(N); ovy = F(N); dX = F(N); dY = F(N); dZ = F(N); sd = F(N); ee = F(N);
+    wa = F(N); wr = F(N); wz = F(N); lx = F(N); ly = F(N); wg = new Uint8Array(N);
     hasHome = new Uint8Array(N); st = new Uint8Array(N); bucket = new Uint8Array(N);
     for (let i = 0; i < N; i++) {
       px[i] = Math.random() * W; py[i] = Math.random() * H;
       kk[i] = 0.011 + Math.random() * 0.014; seed[i] = Math.random() * 6.28;
+      wa[i] = Math.random() * 6.2832; wr[i] = 0.02 + 0.98 * Math.sqrt(Math.random()); wz[i] = Math.random();
       dX[i] = Math.random() * innerWidth; dY[i] = Math.random() * innerHeight; dZ[i] = 0.2 + Math.random() * 0.8; sd[i] = Math.random() * 0.45;
     }
   }
@@ -693,6 +698,9 @@ function resize() {
 }
 
 const COLORS = ["rgba(222,230,246,.96)", "rgba(238,243,252,1)", "rgba(250,252,255,1)", "rgba(255,255,255,1)"];   // white, dim to bright
+const sstep2 = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
+/* depth speed of the star field over time: drifting, then accelerating to hyperspeed, holding, then braking */
+const warpSpeed = (t) => (t < 1000 ? 0.045 : t < 2900 ? 0.045 + 3.4 * Math.pow((t - 1000) / 1900, 2.4) : t < 3300 ? 3.445 : 0.06 + 3.385 * Math.pow(1 - sstep2((t - 3300) / 650), 2));
 const easeIO = (u) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
 let last = performance.now();
 
@@ -708,6 +716,12 @@ function frame(now) {
     shaking = true;
   } else if (shaking) { cv.style.translate = ""; title.style.translate = ""; shaking = false; }
   dustA = dustStart < 0 ? 0 : Math.min(1, (now - dustStart) / 1400);
+  let wst = 0, wcx = W / 2, wcy = H / 2, WK = 1, WD = 1;
+  if (warpOn) {
+    const sp0 = warpSpeed(now - warpStart);
+    warpTravel += sp0 * dt * 0.01667; wst = Math.min(0.05, sp0 * 0.0125);   // streak = a small fraction of the radius, so stars stay dots with a short tail
+    WD = Math.hypot(W, H) / 2; WK = WD * 0.3;
+  }
   const sY = scrollY, CW = innerWidth, CH = innerHeight;
   const hh = hero.offsetHeight || H;
   const sp = Math.min(1, Math.max(0, (sY - hh * 0.04) / (hh * 0.7)));   // 0 = portrait, 1 = fully mixed into the page dust
@@ -715,6 +729,13 @@ function frame(now) {
   for (let i = 0; i < N; i++) {
     let s = st[i];
     if (s === 0 || s === 4) continue;
+    if (s === 5) {                                   // a star in the warp field: depth shrinks, so it streaks outward from the centre
+      let z = wz[i] - warpTravel; z -= Math.floor(z); if (z < 0.012) z = 0.012;
+      const rs = wr[i] * WK / z, rp = rs * (1 - wst), ca = Math.cos(wa[i]), sa = Math.sin(wa[i]);
+      px[i] = wcx + ca * rs; py[i] = wcy + sa * rs - sY; lx[i] = wcx + ca * rp; ly[i] = wcy + sa * rp - sY;
+      wg[i] = rs > WD * 1.3 ? 3 : z > 0.5 ? 0 : z > 0.2 ? 1 : 2;
+      continue;
+    }
     if (s === 1) {
       px[i] = sx[i] + Math.sin(now * 0.0011 + seed[i]) * 4 + Math.sin(now * 0.031 + seed[i]) * 0.8;
       py[i] = sy[i] + Math.cos(now * 0.0009 + seed[i]) * 4 + Math.cos(now * 0.027 + seed[i]) * 0.8 - sY;
@@ -757,12 +778,21 @@ function frame(now) {
     ctx.fillStyle = "rgba(0,0,0,.22)"; ctx.fillRect(0, 0, CW, CH);
     ctx.globalCompositeOperation = "source-over";
   } else ctx.clearRect(0, 0, CW, CH);
+  if (warpOn) {
+    ctx.lineCap = "round"; ctx.strokeStyle = "rgb(226,236,255)";
+    for (let g = 0; g < 3; g++) {
+      ctx.beginPath();
+      for (let i = 0; i < N; i++) if (st[i] === 5 && wg[i] === g) { ctx.moveTo(lx[i], ly[i]); ctx.lineTo(px[i], py[i]); }
+      ctx.lineWidth = g === 0 ? 1.4 : g === 1 ? 2.1 : 3; ctx.globalAlpha = g === 0 ? 0.6 : g === 1 ? 0.85 : 1; ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
   if (sp < 1) {
     for (let b = 0; b < 4; b++) {
       ctx.fillStyle = COLORS[b];
       for (let i = 0; i < N; i++) {
         const s = st[i];
-        if (s === 0 || s === 4) continue;
+        if (s === 0 || s === 4 || s === 5) continue;
         const e = s === 3 ? ee[i] : 0;
         if (e > 0.98) continue;
         if ((s === 1 ? 1 : s === 2 ? 2 : bucket[i]) !== b) continue;
@@ -940,140 +970,46 @@ function pulse(x, y, size, a, dur) {
     { duration: dur || 750, easing: "ease-out" }).onfinish = () => p.remove();
 }
 
-/* the dust that sits around the screen first, then gathers into a cloud and resolves into the portrait */
-function gatherPortrait() {
-  const sY = scrollY;
+/* drop out of warp: every star leaves the streaking field from where it is and flies into its place in the portrait */
+function launchPortrait() {
+  const sY = scrollY, now = performance.now(), cx = W / 2, cy = H / 2, lim = Math.hypot(W, H) * 0.75;
   for (let i = 0; i < N; i++) {
     if (!hasHome[i]) continue;
-    sx[i] = Math.random() * W; sy[i] = Math.random() * H;
-    px[i] = sx[i]; py[i] = sy[i] - sY; vx[i] = vy[i] = 0;
-    const a = Math.random() * 6.283, rr = Math.sqrt(Math.random()) * faceC.r * 0.38;
-    qx[i] = faceC.x + Math.cos(a) * rr; qy[i] = faceC.y + Math.sin(a) * rr;
-    dl[i] = Math.random() * 800; du[i] = rnd(1700, 2400);
-    st[i] = 1;
+    let dx = px[i] - cx, dy = py[i] + sY - cy; const dd = Math.hypot(dx, dy);
+    if (dd > lim) { dx *= lim / dd; dy *= lim / dd; }
+    sx[i] = cx + dx; sy[i] = cy + dy; px[i] = sx[i]; py[i] = sy[i] - sY;
+    const a = Math.random() * 6.283, r = rnd(0, 30);
+    qx[i] = (sx[i] + tx[i]) / 2 + Math.cos(a) * r; qy[i] = (sy[i] + ty[i]) / 2 + Math.sin(a) * r;
+    dl[i] = Math.random() * 450; du[i] = rnd(1500, 2200);
+    st[i] = 2;
   }
-  dustStart = performance.now();
-  flyStart = performance.now() + 1700;
-  /* phones that allow it also get a real buzz, timed with the gathering (laptops have no vibration motor) */
-  try { if (navigator.vibrate) setTimeout(() => navigator.vibrate([40, 50, 40, 50, 60, 50, 70, 40, 90, 40, 110, 40, 140, 60, 60]), 1700); } catch (e) {}
+  warpOn = false; dustStart = flyStart = now;
+  try { if (navigator.vibrate) navigator.vibrate([40, 50, 40, 50, 60, 50, 70, 40, 90, 40, 110, 40, 140, 60, 60]); } catch (e) {}
 }
 
+
 async function intro() {
-  try { await Promise.race([document.fonts.load('850 100px "Archivo"'), sleep(1500)]); } catch (e) {}
-  const hr = hero.getBoundingClientRect();
-  const spans = setWord(CONFIG.intro);
-  spans.forEach((s) => (s.style.opacity = 0));
-  const fs = parseFloat(getComputedStyle(word).fontSize);
-  const iIdx = CONFIG.intro.indexOf("I");
-  const probe = document.createElement("span"); probe.style.cssText = "display:inline-block;width:0;height:0";
-  spans[iIdx].append(probe);
-  const rects = spans.map((s) => s.getBoundingClientRect());
-  const baseY = probe.getBoundingClientRect().bottom - hr.top; probe.remove();
-  const xI = rects[iIdx].left + rects[iIdx].width / 2 - hr.left;
-  // size of the "I" stem and cap height, so the exclamation bar can turn into the real letter
-  let stem = fs * 0.19, capH = fs * 0.7;
-  try {
-    const g = document.createElement("canvas").getContext("2d");
-    g.font = `850 ${fs}px Archivo, "Helvetica Neue", Arial, sans-serif`;
-    if ("fontStretch" in g) g.fontStretch = "semi-expanded";
-    const m = g.measureText("I"), sw = m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
-    if (sw > fs * 0.08 && sw < fs * 0.4) stem = sw;
-    if (m.actualBoundingBoxAscent > fs * 0.5 && m.actualBoundingBoxAscent < fs * 0.95) capH = m.actualBoundingBoxAscent;
-  } catch (e) {}
-  const d = stem, gap = d * 0.5, bw = stem * 0.85, bh = Math.max(capH - d - gap, fs * 0.3);
-  const F = Math.min(H * 0.45, 420);
-  const dotEl = document.createElement("div"); dotEl.className = "idot";
-  dotEl.style.cssText = `left:${xI - d / 2}px;top:${baseY - d}px;width:${d}px;height:${d}px`;
-  const barEl = document.createElement("div"); barEl.className = "ibar";
-  barEl.style.cssText = `left:${xI - bw / 2}px;top:${baseY - d - gap - bh}px;width:${bw}px;height:${bh}px;opacity:0`;
-  hero.append(dotEl, barEl);
-  const gx = xI, gy = baseY - d / 2, gsz = fs * 3;
-
-  // 1. a dot falls from above and bounces, squashing a little each time it lands
-  dotEl.animate([
-    { transform: `translateY(${-F}px) scale(1,1)`, easing: "cubic-bezier(.55,0,.9,.45)" },
-    { offset: 0.34, transform: "translateY(0) scale(1,1)", easing: "linear" },
-    { offset: 0.38, transform: "translateY(0) scale(1.7,.45)", easing: "cubic-bezier(.2,.7,.4,1)" },
-    { offset: 0.52, transform: `translateY(${-F * 0.26}px) scale(.9,1.15)`, easing: "cubic-bezier(.6,0,.9,.5)" },
-    { offset: 0.66, transform: "translateY(0) scale(1.35,.65)", easing: "cubic-bezier(.2,.7,.4,1)" },
-    { offset: 0.76, transform: `translateY(${-F * 0.1}px) scale(.96,1.06)`, easing: "cubic-bezier(.6,0,.9,.5)" },
-    { offset: 0.85, transform: "translateY(0) scale(1.15,.85)", easing: "ease-out" },
-    { transform: "translateY(0) scale(1,1)" }
-  ], { duration: 1500 });
-  setTimeout(() => pulse(gx, gy, gsz, 0.9), 510);
-  setTimeout(() => pulse(gx, gy, gsz, 0.55), 990);
-  setTimeout(() => pulse(gx, gy, gsz, 0.3), 1275);
-  await sleep(1750);
-
-  // 2. a bar drops onto the dot and the two make an exclamation mark
-  barEl.style.opacity = 1;
-  barEl.animate([
-    { transform: `translateY(${-F}px) rotate(0deg) scale(1,1)`, easing: "cubic-bezier(.55,0,.9,.45)" },
-    { offset: 0.62, transform: "translateY(0) rotate(0deg) scale(1,1)" },
-    { offset: 0.7, transform: "translateY(0) rotate(-7deg) scale(1.15,.88)", easing: "ease-out" },
-    { offset: 0.85, transform: "translateY(0) rotate(5deg) scale(.98,1.02)", easing: "ease-out" },
-    { transform: "translateY(0) rotate(0deg) scale(1,1)" }
-  ], { duration: 620 });
-  setTimeout(() => pulse(gx, baseY - capH / 2, gsz * 1.1, 1, 800), 385);
-  setTimeout(() => dotEl.animate([{ filter: "brightness(2.2)" }, { filter: "brightness(1)" }], { duration: 450 }), 385);
-  await sleep(850);
-
-  // 3. letters shoot out of the exclamation mark, spinning, and land on both sides of it
-  const order = [];
-  for (let k = iIdx - 1; k >= 0; k--) order.push(k);
-  for (let k = iIdx + 1; k < spans.length; k++) order.push(k);
-  const bx = xI, by = baseY - d - gap - bh / 2;
-  for (let k = 0; k < order.length; k++) {
-    const idx = order[k], s = spans[idx], r = rects[idx];
-    const ox = bx - (r.left + r.width / 2 - hr.left), oy = by - (r.top + r.height / 2 - hr.top);
-    const rot0 = (Math.random() < 0.5 ? -1 : 1) * rnd(180, 330);
-    s.style.opacity = 1;
-    s.animate([
-      { opacity: 0, transform: `translate(${ox}px,${oy}px) rotate(${rot0}deg) scale(.25)`, filter: "brightness(2.4) blur(3px)" },
-      { offset: 0.12, opacity: 1 },
-      { offset: 0.5, transform: `translate(${ox * 0.35}px,${oy * 0.35 - fs * 1.3}px) rotate(${rot0 * 0.4}deg) scale(1.25)`, filter: "brightness(1.6) blur(0px)" },
-      { offset: 0.86, transform: `translate(0,${fs * 0.05}px) rotate(${-rot0 * 0.03}deg) scale(1)` },
-      { opacity: 1, transform: "none", filter: "brightness(1) blur(0px)" }
-    ], { duration: 760, easing: "cubic-bezier(.3,.6,.3,1)", fill: "backwards" });
-    barEl.animate([{ transform: "rotate(0deg)" }, { transform: `rotate(${(k % 2 ? 1 : -1) * 15}deg)` }, { transform: "rotate(0deg)" }], { duration: 170 });
-    pulse(gx, by, gsz * 0.7, 0.35, 450);
-    await sleep(100);
-  }
-  await sleep(700);
-
-  // 4. the bar straightens up and becomes the letter I, the dot disappears
-  barEl.animate([{ transform: "none" }, { transform: `translateY(${d + gap}px) scaleY(${capH / bh}) scaleX(${stem / bw})` }],
-    { duration: 320, easing: "cubic-bezier(.6,0,.2,1)", fill: "forwards" });
-  dotEl.animate([{ transform: "scale(1)", opacity: 1 }, { transform: "scale(0)", opacity: 0 }], { duration: 260, fill: "forwards" });
-  await sleep(340);
-  spans.forEach((s) => { s.getAnimations().forEach((a) => a.cancel()); s.style.opacity = 1; });
-  barEl.remove(); dotEl.remove();
-  await sleep(550);
-
-  // 5. the word turns into the name, one letter at a time from the left
-  word.style.transition = "font-size 1.2s cubic-bezier(.7,0,.2,1)";
-  word.style.fontSize = "clamp(1.9rem, 7vw, 6.4rem)";
-  const target = CONFIG.name, n = Math.max(CONFIG.intro.length, target.length);
-  for (let k = 0; k < n; k++) {
-    if (k < target.length) setCharAt(k, target[k]);
-    await sleep(85);
-  }
-  while (word.children.length > target.length) word.lastChild.remove();
-  word.setAttribute("aria-label", target);
-  await sleep(450);
-
-  // 6. the name settles at the bottom, dust fades in, gathers into a cloud and resolves into the portrait
-  title.classList.add("docked");
+  try { await Promise.race([document.fonts.load('850 100px "Archivo"'), sleep(1200)]); } catch (e) {}
+  await Promise.race([new Promise((r) => { const w = () => (portraitImg ? r() : setTimeout(w, 40)); w(); }), sleep(1500)]);
+  // 1. the whole screen is the view from a ship: stars drift past, then it goes to hyperspeed
+  for (let i = 0; i < N; i++) if (hasHome[i]) st[i] = 5;
+  warpTravel = 0; warpStart = performance.now(); warpOn = true;
+  await sleep(1000);
+  await sleep(2100);
+  await sleep(800);
+  // 2. out of warp: the stars themselves fly into their places in the portrait
+  launchPortrait();
+  await sleep(1500);
+  // 3. the portrait locks in, the page dust fades in
   bgFadeT = 1;
-  gatherPortrait();
   await sleep(1200);
-  $("sub").classList.add("on"); $("nav").classList.add("on");
-  await sleep(3800);
+  title.classList.remove("hide"); $("sub").classList.add("on"); $("nav").classList.add("on");
+  await sleep(1500);
   formed = true;
 }
 
 function showFinal() {
-  setWord(CONFIG.name); title.classList.add("docked");
+  title.classList.remove("hide");
   ["sub", "nav"].forEach((k) => $(k).classList.add("on"));
   bgFade = bgFadeT = 1; formed = true;
   for (let i = 0; i < N; i++) if (hasHome[i]) { st[i] = 3; px[i] = tx[i]; py[i] = ty[i]; }
@@ -1084,6 +1020,7 @@ new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(resize, 120); }).ob
 resize();
 { const pi = new Image(); pi.onload = () => { portraitImg = pi; assignTargets(); }; pi.src = PHOTO; }
 requestAnimationFrame(frame);
+setWord(CONFIG.name);
 if (reduce) showFinal(); else intro();
 
 /* ======= mini-me: plays on the email row (hops between the address and Copy) until the cursor comes close, then nets it and reels it to Copy ======= */
